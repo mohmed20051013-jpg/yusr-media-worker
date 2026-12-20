@@ -1,13 +1,14 @@
 """Caps and size arithmetic, kept separate so they can be unit tested."""
 from __future__ import annotations
 
+import math
 from datetime import datetime, timezone
 
 MAX_SOURCE_SECONDS = 3600          # hard ceiling: one hour of source video
 MVSEP_SECONDS = 600                # below this the bot keeps using MVSEP
 TELEGRAM_LIMIT = 50 * 1024 * 1024  # bot upload ceiling
 SAFE_PART_BYTES = 44 * 1024 * 1024 # one part must stay well under the ceiling
-MAX_PARTS = 8
+MAX_PARTS = 12
 
 
 def today_utc() -> str:
@@ -28,7 +29,9 @@ def part_plan(size_bytes: int, duration_seconds: float) -> dict:
         return {"mode": "single"}
     bitrate = max(size_bytes * 8.0 / max(duration_seconds, 1.0), 1.0)
     segment = int(SAFE_PART_BYTES * 8 / bitrate * 0.85)
-    segment = max(segment, 60)
+    # Never make more parts than a person would tolerate: a shorter segment
+    # keeps every part under the ceiling anyway.
+    segment = max(segment, int(math.ceil(duration_seconds / MAX_PARTS)), 60)
     parts = int(duration_seconds // segment) + 1
     if parts > MAX_PARTS:
         return {"mode": "too_big", "parts": parts}
