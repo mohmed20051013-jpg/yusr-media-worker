@@ -92,13 +92,3 @@ jobs:
           REQ: ${{ inputs.req }}
           MODEL: ${{ inputs.model }}
           YT_NO_COOKIES: ${{ inputs.cookies == '0' && '1' || '0' }}
-
-      - name: Failure notice
-        if: failure() || cancelled()
-        run: |
-          if [ -f "$RUNNER_TEMP/notified" ] || [ ! -f "$RUNNER_TEMP/chat" ]; then exit 0; fi
-          CHAT="$(cat "$RUNNER_TEMP/chat")"
-          echo "::add-mask::$CHAT"
-          curl -s -o /dev/null -X POST "https://api.telegram.org/bot$TELEGRAM_BOT_TOKEN/sendMessage" \
-            -d "chat_id=$CHAT" \
-            --data-urlencode "text=😕 حصلت مشكلة وأنا بشيل الموسيقى. ابعت الرابط تاني بعد شوية."
