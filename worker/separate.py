@@ -168,15 +168,28 @@ def cookies() -> list[str]:
 
 
 def probe(url: str) -> tuple[float | None, str]:
-    """Duration in seconds (None when unknown) and a title."""
+    """Duration in seconds (None when unknown) and a title.
+
+    A plain --print is enough for the length and survives the clients that refuse
+    the full -J dump, so it is tried first.
+    """
+    try:
+        out = run(["yt-dlp", "--no-playlist", "--no-warnings", "--skip-download",
+                   "--print", "%(duration)s", "--print", "%(title)s"]
+                  + cookies() + [url]).stdout.splitlines()
+        seconds = float(out[0]) if out and out[0] not in ("NA", "None", "") else None
+        title = out[1] if len(out) > 1 else "video"
+        if seconds:
+            return seconds, title
+    except (subprocess.CalledProcessError, ValueError) as exc:
+        log(f"probe with --print failed: {type(exc).__name__}")
     try:
         out = run(["yt-dlp", "-J", "--no-playlist", "--no-warnings"] + cookies() + [url]).stdout
         info = json.loads(out)
         duration = info.get("duration")
-        title = info.get("title") or "video"
-        return (float(duration) if duration else None), title
-    except subprocess.CalledProcessError as exc:
-        log(f"probe failed: {(exc.stderr or '')[-400:]}")
+        return (float(duration) if duration else None), info.get("title") or "video"
+    except (subprocess.CalledProcessError, ValueError):
+        log("probe could not read the length; it will be measured after download")
         return None, "video"
 
 
@@ -189,7 +202,9 @@ def ffprobe_duration(path: str) -> float:
 def download(url: str, max_seconds: float) -> str:
     target = os.path.join(WORK, "source.%(ext)s")
     height = "720" if max_seconds > 1200 else "1080"
-    fmt = f"bv*[height<={height}]+ba/b[height<={height}]/b"
+    # Loose on purpose: YouTube serves odd codecs, and a strict selector that matches
+    # nothing is a failed job for a video that is perfectly downloadable.
+    fmt = f"bv*[height<={height}]+ba/b[height<={height}]/bv*+ba/best"
     run(["yt-dlp", "-f", fmt, "--merge-output-format", "mp4", "--no-playlist",
          "--no-warnings", "--newline"] + cookies() + ["-o", target, url])
     for name in sorted(os.listdir(WORK)):
