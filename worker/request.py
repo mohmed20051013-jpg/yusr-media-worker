@@ -21,11 +21,6 @@ def _key() -> bytes:
     part: the two sides drifted apart and every request failed to open. One value,
     held in two places that already exist, cannot drift.
     """
-    explicit = os.environ.get("ACTIONS_REQUEST_KEY", "").strip()
-    if explicit:
-        raw = base64.b64decode(explicit)
-        if len(raw) == SecretBox.KEY_SIZE:
-            return raw
     token = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
     if not token:
         raise RuntimeError("no key material: TELEGRAM_BOT_TOKEN is empty")
