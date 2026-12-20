@@ -175,13 +175,13 @@ def download(url: str, max_seconds: float) -> str:
     raise RuntimeError("download produced no file")
 
 
-def separate(video: str) -> tuple[str, float]:
+def separate(video: str, model: str = "htdemucs") -> tuple[str, float]:
     audio = os.path.join(WORK, "audio.wav")
     run(["ffmpeg", "-y", "-i", video, "-vn", "-ac", "2", "-ar", "44100", audio])
     out_dir = os.path.join(WORK, "sep")
-    run(["python", "-m", "demucs", "--two-stems=vocals", "-n", "htdemucs",
-         "-j", os.environ.get("DEMUCS_JOBS", "4"), "-o", out_dir, audio])
-    stem = os.path.join(out_dir, "htdemucs", "audio", "vocals.wav")
+    run(["python", "-m", "demucs", "--two-stems=vocals", "-n", model,
+         "-j", os.environ.get("DEMUCS_JOBS", "2"), "-o", out_dir, audio])
+    stem = os.path.join(out_dir, model, "audio", "vocals.wav")
     if not os.path.exists(stem):
         raise RuntimeError("demucs produced no vocals stem")
     return stem, os.path.getsize(audio)
@@ -250,6 +250,7 @@ def main() -> int:
     parser.add_argument("--request", required=True,
                         help="sealed request from the bot: {url, chat_id, request_id}")
     parser.add_argument("--max-seconds", type=int, default=limits.MAX_SOURCE_SECONDS)
+    parser.add_argument("--model", default=os.environ.get("DEMUCS_MODEL", "htdemucs"))
     args = parser.parse_args()
 
     try:
@@ -306,7 +307,7 @@ def main() -> int:
 
     try:
         started = time.time()
-        vocals, audio_bytes = separate(video)
+        vocals, audio_bytes = separate(video, args.model)
         stage("separate", started)
         started = time.time()
         result = remux(video, vocals)
