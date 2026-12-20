@@ -37,7 +37,7 @@ The repository is public, so its runs and logs are public too.
 
 | Limit | Value | Where |
 | --- | --- | --- |
-| Longest source video | 30 minutes (measured: ~13 min of runner time) | `worker/limits.py` `MAX_SOURCE_SECONDS`, and the `max_seconds` input |
+| Longest source video | 20 minutes, matching the bot's own video gate (measured: 7-9 min of runner time) | `worker/limits.py` `MAX_SOURCE_SECONDS`, and the `max_seconds` input |
 | Requests per user per day | 1 | enforced by the bot, which is the only side that knows who is asking |
 | Requests per day, all users | 8 | `GLOBAL_DAILY_CAP` (repo variable `MEDIA_GLOBAL_DAILY_CAP`), counted from the day's runs |
 | Short videos | under 10 minutes stay on MVSEP, 4 a day for VIP | the bot |
