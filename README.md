@@ -37,7 +37,7 @@ The repository is public, so its runs and logs are public too.
 
 | Limit | Value | Where |
 | --- | --- | --- |
-| Longest source video | 60 minutes | `worker/limits.py` `MAX_SOURCE_SECONDS`, and the `max_seconds` input |
+| Longest source video | 30 minutes (measured: ~13 min of runner time) | `worker/limits.py` `MAX_SOURCE_SECONDS`, and the `max_seconds` input |
 | Requests per user per day | 1 | enforced by the bot, which is the only side that knows who is asking |
 | Requests per day, all users | 8 | `GLOBAL_DAILY_CAP` (repo variable `MEDIA_GLOBAL_DAILY_CAP`), counted from the day's runs |
 | Short videos | under 10 minutes stay on MVSEP, 4 a day for VIP | the bot |
@@ -74,7 +74,24 @@ python -m pytest -q tests
 `CI` runs those tests, byte-compiles the worker and does an ffmpeg smoke test on
 every push.
 
-## Measured on a real run
+## Measured on a real run (2026-12-20)
+
+10-minute source, 720p, Demucs `htdemucs` with `-j 2` on the standard runner:
+
+| Stage | Seconds |
+| --- | --- |
+| probe | 2 |
+| download | 1 |
+| separate | 211 |
+| remux | 10 |
+| deliver (63.7 MB, split into 2 parts) | 10 |
+| **processing total** | **235** |
+| whole job, including image and pip install | 302 |
+
+That is 0.39 s per second of audio, so 30 minutes of source is about 13 minutes of
+runner time and a full hour would be about 25.
+
+## Older notes
 
 See the run linked in the repository's Actions tab; timings are printed at the
 end of every job (`timings: probe=… download=… separate=… remux=… deliver=…`).
