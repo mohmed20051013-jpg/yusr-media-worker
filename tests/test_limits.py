@@ -22,4 +22,5 @@ def test_part_plan_parts():
 
 
 def test_part_plan_too_big():
-    assert limits.part_plan(900 * 1024 * 1024, 3600)["mode"] == "too_big"
+    # a two-hour-sized file: more parts than anyone would accept
+    assert limits.part_plan(3 * 1024 * 1024 * 1024, 7200)["mode"] == "too_big"
