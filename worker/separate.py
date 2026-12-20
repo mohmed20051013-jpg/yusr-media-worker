@@ -153,8 +153,17 @@ def cookies() -> list[str]:
     if not os.path.exists(path):
         import base64 as _b64
         data = _b64.b64decode(raw + "=" * (-len(raw) % 4))
-        with open(path, "wb") as fh:
-            fh.write(data)
+        text = data.decode("utf-8", "replace")
+        if text.count("\n") < 2:
+            # A Netscape file that travelled through a single-line field has every
+            # record glued together; yt-dlp then reads none of them.
+            import re as _re
+            fixed = _re.sub(r"\s(\.?[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)+\t(?:TRUE|FALSE)\t/)",
+                            lambda m: "\n" + m.group(1), text)
+            text = "# Netscape HTTP Cookie File\n" + fixed.lstrip("\n") + "\n"
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(text)
+        log(f"cookies loaded: {text.count(chr(10))} lines")
     return ["--cookies", path]
 
 
