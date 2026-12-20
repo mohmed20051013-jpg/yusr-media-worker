@@ -20,13 +20,26 @@ where they started.
    limit are split into parts of about 44 MB.
 4. The runner is destroyed when the job ends. Nothing runs on a schedule.
 
+## Privacy
+
+The repository is public, so its runs and logs are public too.
+
+- The bot sends the media link and the Telegram chat id **encrypted** (a sealed box, key
+  `ACTIONS_REQUEST_KEY`), never in the clear. The job opens it, immediately asks the
+  runner to mask both values (`::add-mask::`), and writes the chat id to a temp file for
+  the backstop step instead of printing it.
+- The worker never prints a command line: an argument can be the media link.
+- Nothing identifying goes into run names, step names or commit messages.
+- **No media artifacts.** The finished file goes straight to Telegram; nothing is
+  uploaded to the run, because on a public repository anyone could download it.
+
 ## Limits
 
 | Limit | Value | Where |
 | --- | --- | --- |
 | Longest source video | 60 minutes | `worker/limits.py` `MAX_SOURCE_SECONDS`, and the `max_seconds` input |
-| Requests per user per day | 1 | `PER_USER_DAILY_CAP` (repo variable `MEDIA_PER_USER_DAILY_CAP`) |
-| Requests per day, all users | 8 | `GLOBAL_DAILY_CAP` (repo variable `MEDIA_GLOBAL_DAILY_CAP`) |
+| Requests per user per day | 1 | enforced by the bot, which is the only side that knows who is asking |
+| Requests per day, all users | 8 | `GLOBAL_DAILY_CAP` (repo variable `MEDIA_GLOBAL_DAILY_CAP`), counted from the day's runs |
 | Short videos | under 10 minutes stay on MVSEP, 4 a day for VIP | the bot |
 
 Over a cap, the user gets an Arabic message and the request is dropped; nothing
@@ -47,6 +60,7 @@ is queued for the next day. The user key is the Telegram `chat_id`.
 | Name | Kind | Purpose |
 | --- | --- | --- |
 | `TELEGRAM_BOT_TOKEN` | secret | send the result and the status messages as the bot |
+| `ACTIONS_REQUEST_KEY` | secret | opens the sealed request the bot dispatches |
 | `MEDIA_GLOBAL_DAILY_CAP` | variable (optional) | overrides the 8/day global cap |
 | `MEDIA_PER_USER_DAILY_CAP` | variable (optional) | overrides 1/day per user |
 
