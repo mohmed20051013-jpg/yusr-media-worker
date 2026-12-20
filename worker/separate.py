@@ -144,10 +144,24 @@ def over_global_cap() -> bool:
 # --------------------------------------------------------------------------- #
 # media
 # --------------------------------------------------------------------------- #
+def cookies() -> list[str]:
+    """YouTube wants a signed-in session; the bot's cookies arrive as a secret."""
+    raw = os.environ.get("YT_COOKIES", "").strip()
+    if not raw:
+        return []
+    path = os.path.join(WORK, "cookies.txt")
+    if not os.path.exists(path):
+        import base64 as _b64
+        data = _b64.b64decode(raw + "=" * (-len(raw) % 4))
+        with open(path, "wb") as fh:
+            fh.write(data)
+    return ["--cookies", path]
+
+
 def probe(url: str) -> tuple[float | None, str]:
     """Duration in seconds (None when unknown) and a title."""
     try:
-        out = run(["yt-dlp", "-J", "--no-playlist", "--no-warnings", url]).stdout
+        out = run(["yt-dlp", "-J", "--no-playlist", "--no-warnings"] + cookies() + [url]).stdout
         info = json.loads(out)
         duration = info.get("duration")
         title = info.get("title") or "video"
@@ -168,7 +182,7 @@ def download(url: str, max_seconds: float) -> str:
     height = "720" if max_seconds > 1200 else "1080"
     fmt = f"bv*[height<={height}]+ba/b[height<={height}]/b"
     run(["yt-dlp", "-f", fmt, "--merge-output-format", "mp4", "--no-playlist",
-         "--no-warnings", "--newline", "-o", target, url])
+         "--no-warnings", "--newline"] + cookies() + ["-o", target, url])
     for name in sorted(os.listdir(WORK)):
         if name.startswith("source."):
             return os.path.join(WORK, name)
