@@ -1,3 +1,4 @@
 demucs==4.0.1
 yt-dlp>=2025.1.15
 requests>=2.32
+pynacl>=1.5
