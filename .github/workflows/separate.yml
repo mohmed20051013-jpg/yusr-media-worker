@@ -1,0 +1,79 @@
+name: Media job
+
+# On-demand only: the machine exists while a job runs, then it is gone.
+on:
+  workflow_dispatch:
+    inputs:
+      url:
+        description: Media link to process
+        required: true
+      chat_id:
+        description: Telegram chat that asked for it
+        required: true
+      request_id:
+        description: Bot-side request id (for logs)
+        required: false
+        default: ""
+      max_seconds:
+        description: Hard ceiling for the source duration
+        required: false
+        default: "3600"
+
+permissions:
+  contents: write
+
+# One at a time: a second request waits in the queue instead of racing the
+# usage counters in state/usage.json.
+concurrency:
+  group: media-worker
+  cancel-in-progress: false
+
+jobs:
+  separate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    env:
+      TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+      GLOBAL_DAILY_CAP: ${{ vars.MEDIA_GLOBAL_DAILY_CAP || '8' }}
+      PER_USER_DAILY_CAP: ${{ vars.MEDIA_PER_USER_DAILY_CAP || '1' }}
+      DEMUCS_JOBS: "4"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Cache pip
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/pip
+          key: pip-demucs-4.0.1
+
+      - name: Cache separation model
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/torch
+          key: torch-htdemucs-v1
+
+      - name: Install torch (CPU)
+        run: pip install --quiet torch==2.5.1 torchaudio==2.5.1 --index-url https://download.pytorch.org/whl/cpu
+
+      - name: Install worker dependencies
+        run: pip install --quiet -r requirements.txt
+
+      - name: Remove the music and deliver
+        run: |
+          python worker/separate.py \
+            --url "${{ inputs.url }}" \
+            --chat-id "${{ inputs.chat_id }}" \
+            --request-id "${{ inputs.request_id }}" \
+            --max-seconds "${{ inputs.max_seconds }}"
+
+      - name: Failure notice
+        if: failure() || cancelled()
+        run: |
+          if [ -f "$RUNNER_TEMP/notified" ]; then exit 0; fi
+          curl -s -o /dev/null -X POST "https://api.telegram.org/bot$TELEGRAM_BOT_TOKEN/sendMessage" \
+            -d "chat_id=${{ inputs.chat_id }}" \
+            --data-urlencode "text=😕 حصلت مشكلة وأنا بشيل الموسيقى. ابعت الرابط تاني بعد شوية."
