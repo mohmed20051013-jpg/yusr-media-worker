@@ -50,8 +50,16 @@ def stage(name: str, since: float) -> None:
 
 def run(cmd: list[str], **kw) -> subprocess.CompletedProcess:
     # Only the program name: an argument can be the media link, and this log is public.
-    log("$ " + os.path.basename(cmd[0]))
-    return subprocess.run(cmd, check=True, capture_output=True, text=True, **kw)
+    name = os.path.basename(cmd[0])
+    log("$ " + name)
+    try:
+        return subprocess.run(cmd, check=True, capture_output=True, text=True, **kw)
+    except subprocess.CalledProcessError as exc:
+        # The last lines of a failure explain it; keep them, with any link masked.
+        tail = (exc.stderr or exc.stdout or "").strip().splitlines()[-12:]
+        for line in tail:
+            log(f"  {name}: {line[:300]}")
+        raise
 
 
 # --------------------------------------------------------------------------- #
