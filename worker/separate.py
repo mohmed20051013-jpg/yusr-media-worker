@@ -276,7 +276,7 @@ def deliver(chat_id: int, result: str) -> None:
             telegram.send_document(chat_id, result, caption)
         return
     if plan["mode"] == "too_big":
-        notify(chat_id, MSG_TOO_BIG)
+        # The bot hands over the original video when this job fails, so stay quiet here.
         return
     parts = split(result, plan["segment"])
     total = len(parts)
@@ -315,11 +315,9 @@ def main() -> int:
     try:
         url = guard_url(url)
     except ValueError:
-        notify(chat_id, MSG_DOWNLOAD_FAIL)
         return 2
 
     if over_global_cap():
-        notify(chat_id, MSG_GLOBAL_CAP)
         return 0
 
     notify(chat_id, MSG_START)
@@ -329,21 +327,18 @@ def main() -> int:
     stage("probe", started)
     if duration and duration > args.max_seconds:
         log(f"duration {duration:.0f}s over the cap")
-        notify(chat_id, MSG_TOO_LONG)
         return 0
 
     started = time.time()
     try:
         video = download(url, duration or 0)
     except subprocess.CalledProcessError:
-        notify(chat_id, MSG_DOWNLOAD_FAIL)
         return 3
     stage("download", started)
 
     if duration is None:
         duration = ffprobe_duration(video)
         if duration > args.max_seconds:
-            notify(chat_id, MSG_TOO_LONG)
             return 0
 
     try:
@@ -358,7 +353,6 @@ def main() -> int:
         stage("deliver", started)
     except Exception as exc:
         log(f"ERROR {type(exc).__name__}: {exc}")
-        notify(chat_id, MSG_PROCESS_FAIL)
         return 4
 
     log("timings: " + ", ".join(f"{n}={s:.0f}s" for n, s in STAGES) +
