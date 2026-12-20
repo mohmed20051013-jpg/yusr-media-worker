@@ -205,8 +205,9 @@ def download(url: str, max_seconds: float) -> str:
     # Loose on purpose: YouTube serves odd codecs, and a strict selector that matches
     # nothing is a failed job for a video that is perfectly downloadable.
     fmt = f"bv*[height<={height}]+ba/b[height<={height}]/bv*+ba/best"
+    extra = ["--extractor-args", os.environ.get("YT_EXTRACTOR_ARGS", "youtube:player_client=tv,web_safari")]
     run(["yt-dlp", "-f", fmt, "--merge-output-format", "mp4", "--no-playlist",
-         "--no-warnings", "--newline"] + cookies() + ["-o", target, url])
+         "--no-warnings", "--newline"] + cookies() + extra + ["-o", target, url])
     for name in sorted(os.listdir(WORK)):
         if name.startswith("source."):
             return os.path.join(WORK, name)
