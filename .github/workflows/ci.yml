@@ -1,0 +1,38 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install test dependencies
+        run: pip install -r requirements-ci.txt
+
+      - name: Byte-compile the worker
+        run: python -m compileall -q worker bot_hook
+
+      - name: Unit tests
+        run: python -m pytest -q tests
+
+      - name: ffmpeg smoke test
+        run: |
+          ffmpeg -v error -f lavfi -i "sine=frequency=440:duration=2" \
+                 -f lavfi -i "color=c=black:s=320x240:r=15:d=2" \
+                 -shortest -y /tmp/smoke.mp4
+          ffprobe -v error -show_entries format=duration -of default=nw=1:nk=1 /tmp/smoke.mp4
+          python -c "import limits; print('limits ok', limits.MAX_SOURCE_SECONDS)"
