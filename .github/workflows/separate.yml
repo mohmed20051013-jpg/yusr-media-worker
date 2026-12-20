@@ -16,6 +16,10 @@ on:
         description: Demucs model to use
         required: false
         default: htdemucs
+      cookies:
+        description: Use the stored YouTube cookies (1) or none (0)
+        required: false
+        default: "1"
 
 permissions:
   contents: read
@@ -87,6 +91,7 @@ jobs:
         env:
           REQ: ${{ inputs.req }}
           MODEL: ${{ inputs.model }}
+          YT_NO_COOKIES: ${{ inputs.cookies == '0' && '1' || '0' }}
 
       - name: Failure notice
         if: failure() || cancelled()
