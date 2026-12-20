@@ -41,4 +41,4 @@ jobs:
                  -f lavfi -i "color=c=black:s=320x240:r=15:d=2" \
                  -shortest -y /tmp/smoke.mp4
           ffprobe -v error -show_entries format=duration -of default=nw=1:nk=1 /tmp/smoke.mp4
-          python -c "import limits; print('limits ok', limits.MAX_SOURCE_SECONDS)"
+          python -c "import sys; sys.path.insert(0, 'worker'); import limits; print('limits ok', limits.MAX_SOURCE_SECONDS)"
