@@ -26,6 +26,7 @@ import requests
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import limits  # noqa: E402
+import request as request_box  # noqa: E402
 import telegram  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -38,12 +39,18 @@ def log(msg: str) -> None:
     print(f"[{time.time() - T0:7.1f}s] {msg}", flush=True)
 
 
+def mask(value) -> None:
+    """Ask the runner to hide this value from everything printed after now."""
+    print(f"::add-mask::{value}", flush=True)
+
+
 def stage(name: str, since: float) -> None:
     STAGES.append((name, time.time() - since))
 
 
 def run(cmd: list[str], **kw) -> subprocess.CompletedProcess:
-    log("$ " + " ".join(cmd[:6]) + (" ..." if len(cmd) > 6 else ""))
+    # Only the program name: an argument can be the media link, and this log is public.
+    log("$ " + os.path.basename(cmd[0]))
     return subprocess.run(cmd, check=True, capture_output=True, text=True, **kw)
 
 
@@ -54,8 +61,6 @@ MSG_START = ("🎧 استلمت الفيديو. إزالة الموسيقى بت
              "والملف طويل، فهياخد وقت. هبعتلك الملف هنا أول ما يخلص.")
 MSG_TOO_LONG = ("😕 الفيديو أطول من ساعة. أقصى مدة لإزالة الموسيقى ساعة واحدة — "
                 "ابعت فيديو أقصر.")
-MSG_USER_CAP = ("⏳ طلب إزالة الموسيقى للفيديوهات الطويلة مسموح مرة واحدة في اليوم. "
-                "جرّب تاني بكرة، أو ابعت فيديو أقصر من 10 دقايق.")
 MSG_GLOBAL_CAP = ("⏳ الخدمة وصلت لحد طلبات النهاردة. جرّب تاني بكرة إن شاء الله.")
 MSG_DOWNLOAD_FAIL = "😕 تعذر التنزيل. ابعت الرابط تاني."
 MSG_PROCESS_FAIL = ("😕 حصلت مشكلة وأنا بشيل الموسيقى من الفيديو. "
@@ -101,17 +106,16 @@ def guard_url(url: str) -> str:
 
 
 # --------------------------------------------------------------------------- #
-# caps (counted from this workflow's own runs, so nothing has to be stored)
+# caps (counted from this workflow's own runs; no identity is stored anywhere)
 # --------------------------------------------------------------------------- #
-def take_slot(chat_id: int) -> str | None:
-    """Refuse when this user or the whole service has used up today's runs."""
-    global_cap = int(os.environ.get("GLOBAL_DAILY_CAP", "8"))
-    per_user = int(os.environ.get("PER_USER_DAILY_CAP", "1"))
+def over_global_cap() -> bool:
+    """True when today's media runs have already used the whole allowance."""
+    cap = int(os.environ.get("GLOBAL_DAILY_CAP", "8"))
     token = os.environ.get("GITHUB_TOKEN", "")
     repo = os.environ.get("GITHUB_REPOSITORY", "")
     if not token or not repo:
         log("WARN no GITHUB_TOKEN/GITHUB_REPOSITORY, running the cap check unchecked")
-        return None
+        return False
     try:
         resp = requests.get(
             f"https://api.github.com/repos/{repo}/actions/runs",
@@ -123,13 +127,10 @@ def take_slot(chat_id: int) -> str | None:
         runs = resp.json().get("workflow_runs", [])
     except Exception as exc:
         log(f"WARN cap check failed ({exc}); letting this one through")
-        return None
-    mine = limits.run_name(chat_id)
-    media = [r for r in runs if (r.get("display_title") or r.get("name", "")).startswith(limits.RUN_PREFIX)]
-    user_runs = sum(1 for r in media if (r.get("display_title") or "") == mine)
-    log(f"usage today: total={len(media)} this_user={user_runs} (caps {global_cap}/{per_user})")
-    return limits.decide(len(media), user_runs, global_cap=global_cap,
-                         per_user_cap=per_user)
+        return False
+    media = [r for r in runs if r.get("path", "").endswith("separate.yml")]
+    log(f"media runs today: {len(media)} (cap {cap})")
+    return not limits.global_ok(len(media), cap)
 
 
 # --------------------------------------------------------------------------- #
@@ -238,27 +239,36 @@ def deliver(chat_id: int, result: str) -> None:
 # --------------------------------------------------------------------------- #
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--url", required=True)
-    parser.add_argument("--chat-id", required=True, type=int)
-    parser.add_argument("--request-id", default="")
+    parser.add_argument("--request", required=True,
+                        help="sealed request from the bot: {url, chat_id, request_id}")
     parser.add_argument("--max-seconds", type=int, default=limits.MAX_SOURCE_SECONDS)
     args = parser.parse_args()
 
-    chat_id = args.chat_id
+    try:
+        payload = request_box.decrypt(args.request)
+    except Exception as exc:
+        log(f"ERROR cannot open the request: {type(exc).__name__}")
+        return 1
+    url, chat_id = payload["url"], payload["chat_id"]
+    # From here on neither value may appear in this log, whatever fails.
+    mask(url)
+    mask(chat_id)
+    # The backstop step in the workflow needs the chat too, but must never print it.
+    try:
+        with open(os.path.join(os.environ.get("RUNNER_TEMP", "/tmp"), "chat"), "w") as fh:
+            fh.write(str(chat_id))
+    except OSError:
+        pass
     os.makedirs(WORK, exist_ok=True)
-    log(f"request {args.request_id or '-'} for chat {chat_id}")
+    log(f"request {payload['request_id'] or '-'} opened for chat {chat_id}")
 
     try:
-        url = guard_url(args.url)
+        url = guard_url(url)
     except ValueError:
         notify(chat_id, MSG_DOWNLOAD_FAIL)
         return 2
 
-    refusal = take_slot(chat_id)
-    if refusal == "user_cap":
-        notify(chat_id, MSG_USER_CAP)
-        return 0
-    if refusal == "global_cap":
+    if over_global_cap():
         notify(chat_id, MSG_GLOBAL_CAP)
         return 0
 
