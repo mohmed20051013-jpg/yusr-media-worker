@@ -146,6 +146,8 @@ def over_global_cap() -> bool:
 # --------------------------------------------------------------------------- #
 def cookies() -> list[str]:
     """YouTube wants a signed-in session; the bot's cookies arrive as a secret."""
+    if os.environ.get("YT_NO_COOKIES", "").strip() == "1":
+        return []
     raw = os.environ.get("YT_COOKIES", "").strip()
     if not raw:
         return []
