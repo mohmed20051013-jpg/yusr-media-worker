@@ -51,6 +51,10 @@ jobs:
       GLOBAL_DAILY_CAP: ${{ vars.MEDIA_GLOBAL_DAILY_CAP || '8' }}
       DEMUCS_JOBS: "2"
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      # The archive group and the bot's own index: a finished file is kept there, and a repeat
+      # is copied from it instead of downloaded again.
+      ARCHIVE_CHAT_ID: ${{ vars.ARCHIVE_CHAT_ID }}
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
     steps:
       - uses: actions/checkout@v4
 

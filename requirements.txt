@@ -3,3 +3,4 @@ yt-dlp==2026.12.6
 requests>=2.32
 pynacl>=1.5
 soundfile>=0.12
+asyncpg>=0.29

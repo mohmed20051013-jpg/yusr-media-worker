@@ -25,6 +25,7 @@ import requests
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+import archive  # noqa: E402
 import limits  # noqa: E402
 import request as request_box  # noqa: E402
 import telegram  # noqa: E402
@@ -32,6 +33,7 @@ import telegram  # noqa: E402
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WORK = os.path.join(os.environ.get("RUNNER_TEMP", "/tmp"), "yusr-work")
 T0 = time.time()
+ARCHIVE_VARIANT = "video:nomusic"   # the bot's own word for a video with the music removed
 STAGES: list[tuple[str, float]] = []
 
 
@@ -327,6 +329,14 @@ def main() -> int:
         notify(chat_id, MSG_GLOBAL_CAP)
         return 0
 
+    # Already in the archive under this link and variant? Copy it, do not download it again.
+    try:
+        if archive.serve_from_archive(archive.key(url, ARCHIVE_VARIANT), chat_id):
+            log("served from the archive, nothing downloaded")
+            return 0
+    except Exception as exc:
+        log(f"archive lookup skipped ({type(exc).__name__})")
+
     notify(chat_id, MSG_START)
 
     started = time.time()
@@ -361,6 +371,14 @@ def main() -> int:
         started = time.time()
         deliver(chat_id, result)
         stage("deliver", started)
+        # Keep a copy in the archive, with the same key and caption the bot uses. A failure here
+        # never costs the person their file.
+        try:
+            message_id = archive.keep(url, result, variant=ARCHIVE_VARIANT, kind="video",
+                                      duration=int(duration or 0) or None)
+            log(f"archive: {'stored as message ' + str(message_id) if message_id else 'already there'}")
+        except Exception as exc:
+            log(f"archive store skipped ({type(exc).__name__})")
     except Exception as exc:
         log(f"ERROR {type(exc).__name__}: {exc}")
         notify(chat_id, MSG_PROCESS_FAIL)
