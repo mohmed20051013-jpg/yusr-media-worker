@@ -9,29 +9,14 @@ TELEGRAM_LIMIT = 50 * 1024 * 1024  # bot upload ceiling
 SAFE_PART_BYTES = 44 * 1024 * 1024 # one part must stay well under the ceiling
 MAX_PARTS = 8
 
-RUN_PREFIX = "media-"
-
-
-def run_name(chat_id: int | str) -> str:
-    """The run title that lets a run be counted against its user."""
-    return f"{RUN_PREFIX}{chat_id}"
-
 
 def today_utc() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT00:00:00Z")
 
 
-def decide(total_runs: int, user_runs: int, *, global_cap: int,
-           per_user_cap: int) -> str | None:
-    """Refusal code for this request, or None when it may run.
-
-    Both counts include the run asking the question.
-    """
-    if user_runs > per_user_cap:
-        return "user_cap"
-    if total_runs > global_cap:
-        return "global_cap"
-    return None
+def global_ok(total_runs: int, cap: int) -> bool:
+    """Is today's allowance left? `total_runs` includes the run asking."""
+    return total_runs <= cap
 
 
 def part_plan(size_bytes: int, duration_seconds: float) -> dict:
