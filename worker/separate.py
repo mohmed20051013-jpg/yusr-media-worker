@@ -21,13 +21,14 @@ import sys
 import time
 import urllib.parse
 
+import requests
+
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import limits  # noqa: E402
 import telegram  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-STATE = os.path.join(ROOT, "state", "usage.json")
 WORK = os.path.join(os.environ.get("RUNNER_TEMP", "/tmp"), "yusr-work")
 T0 = time.time()
 STAGES: list[tuple[str, float]] = []
@@ -100,39 +101,35 @@ def guard_url(url: str) -> str:
 
 
 # --------------------------------------------------------------------------- #
-# caps
+# caps (counted from this workflow's own runs, so nothing has to be stored)
 # --------------------------------------------------------------------------- #
-def load_state() -> dict:
-    try:
-        with open(STATE, encoding="utf-8") as fh:
-            return json.load(fh)
-    except (OSError, ValueError):
-        return {}
-
-
-def save_state(state: dict) -> None:
-    os.makedirs(os.path.dirname(STATE), exist_ok=True)
-    with open(STATE, "w", encoding="utf-8") as fh:
-        json.dump(state, fh, ensure_ascii=False, indent=1, sort_keys=True)
-        fh.write("\n")
-    run(["git", "add", "state/usage.json"])
-    run(["git", "-c", "user.name=yusr-media-worker",
-         "-c", "user.email=worker@users.noreply.github.com",
-         "commit", "-m", f"usage: {state['date']} total={state['total']}"])
-
-
 def take_slot(chat_id: int) -> str | None:
-    """Reserve today's slot for this user. Returns a refusal code or None."""
+    """Refuse when this user or the whole service has used up today's runs."""
     global_cap = int(os.environ.get("GLOBAL_DAILY_CAP", "8"))
     per_user = int(os.environ.get("PER_USER_DAILY_CAP", "1"))
-    state = limits.normalize_state(load_state(), limits.today_utc())
-    state, refusal = limits.check_and_count(state, chat_id,
-                                            global_cap=global_cap,
-                                            per_user_cap=per_user)
-    if refusal is None:
-        save_state(state)
-    log(f"usage {state['date']}: total={state['total']} this_user={state['users'].get(str(chat_id), 0)}")
-    return refusal
+    token = os.environ.get("GITHUB_TOKEN", "")
+    repo = os.environ.get("GITHUB_REPOSITORY", "")
+    if not token or not repo:
+        log("WARN no GITHUB_TOKEN/GITHUB_REPOSITORY, running the cap check unchecked")
+        return None
+    try:
+        resp = requests.get(
+            f"https://api.github.com/repos/{repo}/actions/runs",
+            params={"created": f">={limits.today_utc()}", "per_page": 100},
+            headers={"Authorization": f"Bearer {token}",
+                     "Accept": "application/vnd.github+json"},
+            timeout=30)
+        resp.raise_for_status()
+        runs = resp.json().get("workflow_runs", [])
+    except Exception as exc:
+        log(f"WARN cap check failed ({exc}); letting this one through")
+        return None
+    mine = limits.run_name(chat_id)
+    media = [r for r in runs if (r.get("display_title") or r.get("name", "")).startswith(limits.RUN_PREFIX)]
+    user_runs = sum(1 for r in media if (r.get("display_title") or "") == mine)
+    log(f"usage today: total={len(media)} this_user={user_runs} (caps {global_cap}/{per_user})")
+    return limits.decide(len(media), user_runs, global_cap=global_cap,
+                         per_user_cap=per_user)
 
 
 # --------------------------------------------------------------------------- #
