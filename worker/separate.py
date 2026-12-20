@@ -1,0 +1,314 @@
+#!/usr/bin/env python3
+"""Remove the music from a video and keep the voice, then deliver it.
+
+Run by .github/workflows/separate.yml, on demand, one video per run:
+
+    python worker/separate.py --url URL --chat-id ID --request-id ID
+
+Every user-visible message is sent through the Yusr bot so the person who
+asked for the video gets it in the same Telegram chat.
+"""
+from __future__ import annotations
+
+import argparse
+import ipaddress
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+import urllib.parse
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+import limits  # noqa: E402
+import telegram  # noqa: E402
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+STATE = os.path.join(ROOT, "state", "usage.json")
+WORK = os.path.join(os.environ.get("RUNNER_TEMP", "/tmp"), "yusr-work")
+T0 = time.time()
+STAGES: list[tuple[str, float]] = []
+
+
+def log(msg: str) -> None:
+    print(f"[{time.time() - T0:7.1f}s] {msg}", flush=True)
+
+
+def stage(name: str, since: float) -> None:
+    STAGES.append((name, time.time() - since))
+
+
+def run(cmd: list[str], **kw) -> subprocess.CompletedProcess:
+    log("$ " + " ".join(cmd[:6]) + (" ..." if len(cmd) > 6 else ""))
+    return subprocess.run(cmd, check=True, capture_output=True, text=True, **kw)
+
+
+# --------------------------------------------------------------------------- #
+# messages (Egyptian Arabic, same voice as the bot)
+# --------------------------------------------------------------------------- #
+MSG_START = ("🎧 استلمت الفيديو. إزالة الموسيقى بتحصل على ماكينة أقوى "
+             "والملف طويل، فهياخد وقت. هبعتلك الملف هنا أول ما يخلص.")
+MSG_TOO_LONG = ("😕 الفيديو أطول من ساعة. أقصى مدة لإزالة الموسيقى ساعة واحدة — "
+                "ابعت فيديو أقصر.")
+MSG_USER_CAP = ("⏳ طلب إزالة الموسيقى للفيديوهات الطويلة مسموح مرة واحدة في اليوم. "
+                "جرّب تاني بكرة، أو ابعت فيديو أقصر من 10 دقايق.")
+MSG_GLOBAL_CAP = ("⏳ الخدمة وصلت لحد طلبات النهاردة. جرّب تاني بكرة إن شاء الله.")
+MSG_DOWNLOAD_FAIL = "😕 تعذر التنزيل. ابعت الرابط تاني."
+MSG_PROCESS_FAIL = ("😕 حصلت مشكلة وأنا بشيل الموسيقى من الفيديو. "
+                    "ابعت الرابط تاني بعد شوية.")
+MSG_TOO_BIG = ("😕 الفيديو طلع أكبر من إن تيليجرام يستقبله. "
+               "جرّب فيديو أقصر أو جودة أقل.")
+
+
+def notify(chat_id: int, text: str) -> None:
+    """Tell the user something, and leave a marker so the workflow's backstop
+    step does not send a second message for the same failure."""
+    try:
+        telegram.send_message(chat_id, text)
+        marker = os.path.join(os.environ.get("RUNNER_TEMP", "/tmp"), "notified")
+        with open(marker, "w", encoding="utf-8") as fh:
+            fh.write("1")
+    except Exception as exc:  # never mask the real error
+        log(f"WARN could not send message: {exc}")
+
+
+# --------------------------------------------------------------------------- #
+# guards
+# --------------------------------------------------------------------------- #
+BLOCKED_HOSTS = re.compile(r"^(localhost|127\.|0\.0\.0\.0|10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.)", re.I)
+
+
+def guard_url(url: str) -> str:
+    """Only plain public http(s) links; refuse anything pointing inside a network."""
+    parsed = urllib.parse.urlparse(url.strip())
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        raise ValueError("unsupported url")
+    host = parsed.hostname
+    if BLOCKED_HOSTS.match(host):
+        raise ValueError("private host")
+    try:
+        ip = ipaddress.ip_address(host)
+        if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved:
+            raise ValueError("private ip")
+    except ValueError as exc:
+        if str(exc) == "private ip":
+            raise
+    return url.strip()
+
+
+# --------------------------------------------------------------------------- #
+# caps
+# --------------------------------------------------------------------------- #
+def load_state() -> dict:
+    try:
+        with open(STATE, encoding="utf-8") as fh:
+            return json.load(fh)
+    except (OSError, ValueError):
+        return {}
+
+
+def save_state(state: dict) -> None:
+    os.makedirs(os.path.dirname(STATE), exist_ok=True)
+    with open(STATE, "w", encoding="utf-8") as fh:
+        json.dump(state, fh, ensure_ascii=False, indent=1, sort_keys=True)
+        fh.write("\n")
+    run(["git", "add", "state/usage.json"])
+    run(["git", "-c", "user.name=yusr-media-worker",
+         "-c", "user.email=worker@users.noreply.github.com",
+         "commit", "-m", f"usage: {state['date']} total={state['total']}"])
+
+
+def take_slot(chat_id: int) -> str | None:
+    """Reserve today's slot for this user. Returns a refusal code or None."""
+    global_cap = int(os.environ.get("GLOBAL_DAILY_CAP", "8"))
+    per_user = int(os.environ.get("PER_USER_DAILY_CAP", "1"))
+    state = limits.normalize_state(load_state(), limits.today_utc())
+    state, refusal = limits.check_and_count(state, chat_id,
+                                            global_cap=global_cap,
+                                            per_user_cap=per_user)
+    if refusal is None:
+        save_state(state)
+    log(f"usage {state['date']}: total={state['total']} this_user={state['users'].get(str(chat_id), 0)}")
+    return refusal
+
+
+# --------------------------------------------------------------------------- #
+# media
+# --------------------------------------------------------------------------- #
+def probe(url: str) -> tuple[float | None, str]:
+    """Duration in seconds (None when unknown) and a title."""
+    try:
+        out = run(["yt-dlp", "-J", "--no-playlist", "--no-warnings", url]).stdout
+        info = json.loads(out)
+        duration = info.get("duration")
+        title = info.get("title") or "video"
+        return (float(duration) if duration else None), title
+    except subprocess.CalledProcessError as exc:
+        log(f"probe failed: {(exc.stderr or '')[-400:]}")
+        return None, "video"
+
+
+def ffprobe_duration(path: str) -> float:
+    out = run(["ffprobe", "-v", "error", "-show_entries", "format=duration",
+               "-of", "default=nw=1:nk=1", path]).stdout.strip()
+    return float(out)
+
+
+def download(url: str, max_seconds: float) -> str:
+    target = os.path.join(WORK, "source.%(ext)s")
+    height = "720" if max_seconds > 1200 else "1080"
+    fmt = f"bv*[height<={height}]+ba/b[height<={height}]/b"
+    run(["yt-dlp", "-f", fmt, "--merge-output-format", "mp4", "--no-playlist",
+         "--no-warnings", "--newline", "-o", target, url])
+    for name in sorted(os.listdir(WORK)):
+        if name.startswith("source."):
+            return os.path.join(WORK, name)
+    raise RuntimeError("download produced no file")
+
+
+def separate(video: str) -> tuple[str, float]:
+    audio = os.path.join(WORK, "audio.wav")
+    run(["ffmpeg", "-y", "-i", video, "-vn", "-ac", "2", "-ar", "44100", audio])
+    out_dir = os.path.join(WORK, "sep")
+    run(["python", "-m", "demucs", "--two-stems=vocals", "-n", "htdemucs",
+         "-j", os.environ.get("DEMUCS_JOBS", "4"), "-o", out_dir, audio])
+    stem = os.path.join(out_dir, "htdemucs", "audio", "vocals.wav")
+    if not os.path.exists(stem):
+        raise RuntimeError("demucs produced no vocals stem")
+    return stem, os.path.getsize(audio)
+
+
+def remux(video: str, vocals: str) -> str:
+    out = os.path.join(WORK, "result.mp4")
+    base = ["ffmpeg", "-y", "-i", video, "-i", vocals,
+            "-map", "0:v:0", "-map", "1:a:0", "-shortest", "-movflags", "+faststart"]
+    try:
+        run(base + ["-c:v", "copy", "-c:a", "aac", "-b:a", "192k", out])
+    except subprocess.CalledProcessError:
+        log("stream copy failed, re-encoding video")
+        run(base + ["-c:v", "libx264", "-preset", "veryfast", "-crf", "23",
+                    "-c:a", "aac", "-b:a", "192k", out])
+    return out
+
+
+def split(result: str, segment: int) -> list[str]:
+    parts_dir = os.path.join(WORK, "parts")
+    os.makedirs(parts_dir, exist_ok=True)
+    run(["ffmpeg", "-y", "-i", result, "-c", "copy", "-f", "segment",
+         "-segment_time", str(segment), "-reset_timestamps", "1",
+         os.path.join(parts_dir, "part_%03d.mp4")])
+    parts = [os.path.join(parts_dir, n) for n in sorted(os.listdir(parts_dir))]
+    if any(os.path.getsize(p) > limits.TELEGRAM_LIMIT for p in parts):
+        log("a part is still too big, re-encoding the split")
+        shutil.rmtree(parts_dir)
+        os.makedirs(parts_dir, exist_ok=True)
+        duration = ffprobe_duration(result)
+        bitrate = int(limits.SAFE_PART_BYTES * 8 / max(segment, 1) * 0.9)
+        run(["ffmpeg", "-y", "-i", result, "-c:v", "libx264", "-preset", "veryfast",
+             "-b:v", f"{max(bitrate - 128000, 200000)}", "-c:a", "aac", "-b:a", "128k",
+             "-f", "segment", "-segment_time", str(segment), "-reset_timestamps", "1",
+             os.path.join(parts_dir, "part_%03d.mp4")])
+        parts = [os.path.join(parts_dir, n) for n in sorted(os.listdir(parts_dir))]
+    return parts
+
+
+def deliver(chat_id: int, result: str) -> None:
+    size = os.path.getsize(result)
+    duration = int(ffprobe_duration(result))
+    plan = limits.part_plan(size, duration)
+    log(f"result {size / 1048576:.1f} MB, {duration}s -> {plan}")
+    if plan["mode"] == "single":
+        caption = f"✅ الفيديو من غير موسيقى — الصوت بس ({duration // 60}:{duration % 60:02d})"
+        try:
+            telegram.send_video(chat_id, result, caption, duration=duration)
+        except Exception as exc:
+            log(f"sendVideo failed ({exc}), sending as a document")
+            telegram.send_document(chat_id, result, caption)
+        return
+    if plan["mode"] == "too_big":
+        notify(chat_id, MSG_TOO_BIG)
+        return
+    parts = split(result, plan["segment"])
+    total = len(parts)
+    for index, part in enumerate(parts, start=1):
+        telegram.send_document(chat_id, part,
+                               f"✅ الجزء {index} من {total} — الفيديو من غير موسيقى")
+
+
+# --------------------------------------------------------------------------- #
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--url", required=True)
+    parser.add_argument("--chat-id", required=True, type=int)
+    parser.add_argument("--request-id", default="")
+    parser.add_argument("--max-seconds", type=int, default=limits.MAX_SOURCE_SECONDS)
+    args = parser.parse_args()
+
+    chat_id = args.chat_id
+    os.makedirs(WORK, exist_ok=True)
+    log(f"request {args.request_id or '-'} for chat {chat_id}")
+
+    try:
+        url = guard_url(args.url)
+    except ValueError:
+        notify(chat_id, MSG_DOWNLOAD_FAIL)
+        return 2
+
+    refusal = take_slot(chat_id)
+    if refusal == "user_cap":
+        notify(chat_id, MSG_USER_CAP)
+        return 0
+    if refusal == "global_cap":
+        notify(chat_id, MSG_GLOBAL_CAP)
+        return 0
+
+    notify(chat_id, MSG_START)
+
+    started = time.time()
+    duration, _title = probe(url)
+    stage("probe", started)
+    if duration and duration > args.max_seconds:
+        log(f"duration {duration:.0f}s over the cap")
+        notify(chat_id, MSG_TOO_LONG)
+        return 0
+
+    started = time.time()
+    try:
+        video = download(url, duration or 0)
+    except subprocess.CalledProcessError:
+        notify(chat_id, MSG_DOWNLOAD_FAIL)
+        return 3
+    stage("download", started)
+
+    if duration is None:
+        duration = ffprobe_duration(video)
+        if duration > args.max_seconds:
+            notify(chat_id, MSG_TOO_LONG)
+            return 0
+
+    try:
+        started = time.time()
+        vocals, audio_bytes = separate(video)
+        stage("separate", started)
+        started = time.time()
+        result = remux(video, vocals)
+        stage("remux", started)
+        started = time.time()
+        deliver(chat_id, result)
+        stage("deliver", started)
+    except Exception as exc:
+        log(f"ERROR {type(exc).__name__}: {exc}")
+        notify(chat_id, MSG_PROCESS_FAIL)
+        return 4
+
+    log("timings: " + ", ".join(f"{n}={s:.0f}s" for n, s in STAGES) +
+        f", total={time.time() - T0:.0f}s for {duration:.0f}s of video "
+        f"({(time.time() - T0) / max(duration, 1):.2f}x realtime)")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
