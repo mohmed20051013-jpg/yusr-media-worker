@@ -4,6 +4,11 @@ name: Media job
 # nothing that identifies a person, a link or a request may ever appear here.
 run-name: media-worker
 
+# The sealed request is the only thing that ever travels into this job: no link, no chat id, no
+# request id, on the command line or in an input. GitHub prints each step's env block, so the
+# ciphertext itself does appear in the log; that is why it is sealed, and why the key lives only
+# in the runner's secret. Anything readable must never be passed here at all.
+
 # On-demand only: the machine exists while a job runs, then it is gone.
 # Nothing here runs on a schedule.
 on:
@@ -85,15 +90,6 @@ jobs:
         run: |
           pip install --quiet -r requirements.txt
           python -c "import demucs, torch, yt_dlp, nacl; print('demucs ok, torch', torch.__version__)"
-
-      - name: Mask the sealed request
-        # The sealed request is ciphertext, but it is still masked before anything can echo it.
-        # Anything that must travel on a command line is masked here first, never after.
-        run: |
-          echo "::add-mask::$REQ"
-          echo "::add-mask::${{ inputs.max_seconds }}"
-        env:
-          REQ: ${{ inputs.req }}
 
       - name: Remove the music and deliver
         run: |
