@@ -31,7 +31,8 @@ jobs:
       TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
       ACTIONS_REQUEST_KEY: ${{ secrets.ACTIONS_REQUEST_KEY }}
       GLOBAL_DAILY_CAP: ${{ vars.MEDIA_GLOBAL_DAILY_CAP || '8' }}
-      DEMUCS_JOBS: "4"
+      DEMUCS_JOBS: "2"
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - uses: actions/checkout@v4
 
