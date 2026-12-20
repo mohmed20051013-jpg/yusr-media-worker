@@ -303,6 +303,11 @@ def main() -> int:
     # From here on neither value may appear in this log, whatever fails.
     mask(url)
     mask(chat_id)
+    # yt-dlp prints the media's own id, and for a direct link that id is the file name. Mask it
+    # too, or the name travels into the public log through yt-dlp's own error lines.
+    stem = urllib.parse.unquote(urllib.parse.urlparse(url).path.rsplit("/", 1)[-1].rsplit(".", 1)[0])
+    if len(stem) >= 3:
+        mask(stem)
     # The backstop step in the workflow needs the chat too, but must never print it.
     try:
         with open(os.path.join(os.environ.get("RUNNER_TEMP", "/tmp"), "chat"), "w") as fh:
