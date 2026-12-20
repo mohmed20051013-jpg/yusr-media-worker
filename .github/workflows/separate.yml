@@ -11,7 +11,11 @@ on:
       max_seconds:
         description: Hard ceiling for the source duration
         required: false
-        default: "3600"
+        default: "1800"
+      model:
+        description: Demucs model to use
+        required: false
+        default: htdemucs
 
 permissions:
   contents: read
@@ -72,9 +76,11 @@ jobs:
         run: |
           python worker/separate.py \
             --request "$REQ" \
-            --max-seconds "${{ inputs.max_seconds }}"
+            --max-seconds "${{ inputs.max_seconds }}" \
+            --model "$MODEL"
         env:
           REQ: ${{ inputs.req }}
+          MODEL: ${{ inputs.model }}
 
       - name: Failure notice
         if: failure() || cancelled()
