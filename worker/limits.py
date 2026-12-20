@@ -4,9 +4,10 @@ from __future__ import annotations
 import math
 from datetime import datetime, timezone
 
-# Measured on a real run: 0.39 s of processing per second of audio (Demucs htdemucs,
-# 4-core runner, -j 2). 30 minutes of source keeps a job near 13 minutes of runner time.
-MAX_SOURCE_SECONDS = 1800
+# Measured on real runs: 0.35-0.46 s of processing per second of audio (Demucs htdemucs,
+# 4-core runner, -j 2). 20 minutes of source is 7-9 minutes of runner time.
+# The bot's own video gate stops at 20 minutes, so the two never disagree.
+MAX_SOURCE_SECONDS = 1200
 MVSEP_SECONDS = 600                # below this the bot keeps using MVSEP
 TELEGRAM_LIMIT = 50 * 1024 * 1024  # bot upload ceiling
 SAFE_PART_BYTES = 44 * 1024 * 1024 # one part must stay well under the ceiling
