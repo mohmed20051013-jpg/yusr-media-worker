@@ -329,13 +329,18 @@ def main() -> int:
         notify(chat_id, MSG_GLOBAL_CAP)
         return 0
 
+    # A link that belongs to one person is delivered and never kept: it must not be served
+    # to somebody else who happens to hold the same address.
+    may_archive = archive.allowed(url)
+
     # Already in the archive under this link and variant? Copy it, do not download it again.
-    try:
-        if archive.serve_from_archive(archive.key(url, ARCHIVE_VARIANT), chat_id):
-            log("served from the archive, nothing downloaded")
-            return 0
-    except Exception as exc:
-        log(f"archive lookup skipped ({type(exc).__name__})")
+    if may_archive:
+        try:
+            if archive.serve_from_archive(archive.key(url, ARCHIVE_VARIANT), chat_id):
+                log("served from the archive, nothing downloaded")
+                return 0
+        except Exception as exc:
+            log(f"archive lookup skipped ({type(exc).__name__})")
 
     notify(chat_id, MSG_START)
 
@@ -373,12 +378,14 @@ def main() -> int:
         stage("deliver", started)
         # Keep a copy in the archive, with the same key and caption the bot uses. A failure here
         # never costs the person their file.
-        try:
-            message_id = archive.keep(url, result, variant=ARCHIVE_VARIANT, kind="video",
-                                      duration=int(duration or 0) or None)
-            log(f"archive: {'stored as message ' + str(message_id) if message_id else 'already there'}")
-        except Exception as exc:
-            log(f"archive store skipped ({type(exc).__name__})")
+        if may_archive:
+            try:
+                message_id = archive.keep(url, result, variant=ARCHIVE_VARIANT, kind="video",
+                                          duration=int(duration or 0) or None)
+                log(f"archive: archived as message {message_id}" if message_id
+                    else "archive: already there")
+            except Exception as exc:
+                log(f"archive store skipped ({type(exc).__name__})")
     except Exception as exc:
         log(f"ERROR {type(exc).__name__}: {exc}")
         notify(chat_id, MSG_PROCESS_FAIL)

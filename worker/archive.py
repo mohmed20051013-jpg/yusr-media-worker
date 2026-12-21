@@ -21,6 +21,82 @@ import telegram
 ARCHIVE_CHAT = os.environ.get("ARCHIVE_CHAT_ID", "").strip()
 DATABASE_URL = os.environ.get("DATABASE_URL", "").strip()
 
+# A parameter whose value is a permission, not an address: whoever holds it is allowed in,
+# and it stops working when it expires. Any of these means the link belongs to one person.
+SIGNATURE_PARAMS = {
+    "signature", "sig", "token", "expiry", "expires", "exp", "e", "oe", "key", "apikey",
+    "api_key", "auth", "authorization", "access_token", "credential", "hmac", "hash",
+    "secret", "session", "policy", "key-pair-id", "st", "se", "sp", "sv", "skoid",
+    "x-amz-signature", "x-amz-credential", "x-amz-security-token", "x-amz-date",
+    "x-goog-signature", "x-goog-credential", "x-goog-date", "x-goog-expires",
+    "googleaccessid",
+}
+# A host whose sharing cannot be shown public from the link alone.
+UNVERIFIABLE_HOSTS = ("drive.google.com", "docs.google.com", "drive.usercontent.google.com")
+PRIVATE_PATHS = ("/private/",)
+PRIVATE_TELEGRAM = ("t.me/c/", "t.me/+")
+
+_SAID = set()
+
+
+def log(msg: str) -> None:
+    """The worker's own log shape. Imported lazily so this module stays importable alone."""
+    print(msg, flush=True)
+
+
+def private_reason(url):
+    """Why this link must never be archived, or None when it may be.
+
+    The archive posts the link in the caption and serves the same file to anyone who asks
+    for it, so a link that belongs to one person must never get in.
+    """
+    raw = (url or "").strip()
+    if not raw:
+        return "empty"
+    parsed = urllib.parse.urlparse(raw)
+    if parsed.scheme.lower() != "https":
+        return "not https"
+    host = (parsed.hostname or "").lower()
+    if not host:
+        return "no host"
+    if host in ("localhost", "127.0.0.1", "::1") or host.endswith((".local", ".internal", ".lan")):
+        return "local host"
+    if host.startswith(("10.", "192.168.", "169.254.")):
+        return "private address"
+    if host.startswith("172."):
+        try:
+            if 16 <= int(host.split(".")[1]) <= 31:
+                return "private address"
+        except (IndexError, ValueError):
+            pass
+    if host in UNVERIFIABLE_HOSTS or host.endswith(".drive.google.com"):
+        return "drive sharing cannot be checked from the link"
+    if any(p in parsed.path for p in PRIVATE_PATHS):
+        return "private path"
+    if any(p in raw for p in PRIVATE_TELEGRAM):
+        return "private telegram link"
+    names = {k.lower() for k, _ in urllib.parse.parse_qsl(parsed.query, keep_blank_values=True)}
+    names |= {k.lower() for k, _ in urllib.parse.parse_qsl(parsed.fragment, keep_blank_values=True)}
+    if names & SIGNATURE_PARAMS:
+        return "signed or expiring link"
+    return None
+
+
+def is_private(url) -> bool:
+    return private_reason(url) is not None
+
+
+def allowed(url) -> bool:
+    """True when this link may be archived. Says the decision once per link, never the link."""
+    if not is_private(url):
+        return True
+    if url not in _SAID:
+        _SAID.add(url)
+        if len(_SAID) > 500:
+            _SAID.clear()
+        log("archive: skipped-private")
+    return False
+
 _TRACKING = ("si", "t", "feature", "utm_source", "utm_medium", "utm_campaign", "utm_term",
              "utm_content", "fbclid", "gclid", "igshid", "igsh", "pp", "ref", "ref_src", "s",
              "is_from_webapp")
